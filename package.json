@@ -1,0 +1,10 @@
+{
+  "name": "dataforstartups-python-sdk-codegen",
+  "private": true,
+  "scripts": {
+    "generate": "openapi-python -i ./openapi/openapi.json -o ./src/dataforstartups/_generated"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-python": "0.0.24"
+  }
+}
