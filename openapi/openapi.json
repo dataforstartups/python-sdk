@@ -1,0 +1,947 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DataForStartups Public API",
+    "version": "1.0.0",
+    "description": "REST API for discovering, describing, querying, and exporting verified startup growth datasets (directories, X launches, startup credits, and OSS perks). Every dataset route requires a valid Bearer token."
+  },
+  "servers": [
+    {
+      "url": "https://api.dataforstartups.io",
+      "description": "Production API"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Datasets",
+      "description": "Discover available datasets, inspect field schemas and allowed enum values, and query rows with filters, sorting, and cursor pagination."
+    },
+    {
+      "name": "Exports",
+      "description": "Generate 1-hour CSV or JSON export links backed by Cloudflare R2 (paid plans) and download generated archives."
+    },
+    {
+      "name": "Account & Tokens",
+      "description": "Inspect your signed-in account, plan, and active API tokens, or mint and revoke Bearer tokens."
+    },
+    {
+      "name": "Authentication",
+      "description": "Inspect enabled sign-in providers (Email OTP, Google, GitHub) for dashboard and OAuth clients."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API Bearer token issued from app.dataforstartups.io or via OAuth 2.0 PKCE (`dfs login` / MCP)."
+      },
+      "sessionBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Dashboard login session token (from Better Auth or `/v1/auth/email/verify`) sent as `Authorization: Bearer <session-token>`. Dataset API tokens (`dfs_...`) are not accepted on account routes."
+      },
+      "sessionToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Session-Token",
+        "description": "Legacy email-OTP dashboard session token header (or Better Auth HttpOnly session cookie) used for account and API token management."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error", "message"],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "unauthorized",
+              "insufficient_scope",
+              "payment_required",
+              "not_found",
+              "invalid_filter",
+              "invalid_request"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "checkout_url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "example": {
+          "error": "unauthorized",
+          "message": "Missing or invalid Bearer token."
+        }
+      },
+      "DatasetSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "schema_family",
+          "fields",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "mac-app-directories",
+              "design-directories",
+              "mcp-directories",
+              "startup-directories",
+              "x-launches",
+              "startup-credits",
+              "oss-perks"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "schema_family": {
+            "type": "string",
+            "enum": ["directory", "x_launch", "perk"]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "FieldDescriptor": {
+        "type": "object",
+        "required": ["name", "type", "description"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "DatasetDescription": {
+        "type": "object",
+        "required": [
+          "dataset",
+          "title",
+          "description",
+          "schema_family",
+          "updated_at",
+          "fields"
+        ],
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "mac-app-directories",
+              "design-directories",
+              "mcp-directories",
+              "startup-directories",
+              "x-launches",
+              "startup-credits",
+              "oss-perks"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "schema_family": {
+            "type": "string",
+            "enum": ["directory", "x_launch", "perk"]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldDescriptor"
+            }
+          }
+        }
+      },
+      "QueryRequest": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Key-value filters valid for the dataset's schema family. Call GET /v1/datasets/{dataset} first to inspect allowed fields and enum values."
+          },
+          "sort": {
+            "type": "string",
+            "description": "Sort field supported by the dataset (e.g. `name` or `last_verified` for directories; `value_usd`, `provider`, or `last_verified` for perks; `likes`, `views`, or `posted_on` for x-launches)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 25,
+            "description": "Number of rows to return per page (1–100). Free plans are capped at 25 total rows per dataset."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque pagination cursor returned as `next_cursor` by the previous response."
+          }
+        },
+        "example": {
+          "filters": {
+            "cost": "free",
+            "status": "live",
+            "requires_backlink": false
+          },
+          "sort": "last_verified",
+          "limit": 10
+        }
+      },
+      "QueryResponse": {
+        "type": "object",
+        "required": ["rows", "next_cursor"],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "next_cursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "example": {
+          "rows": [
+            {
+              "id": "awesome-mac",
+              "name": "awesome-mac",
+              "url": "https://github.com/jaywcjlove/awesome-mac",
+              "submit_url": "https://github.com/jaywcjlove/awesome-mac/pulls",
+              "dataset": "mac-app-directories",
+              "kind": "github_list",
+              "submit_via": "pull_request",
+              "cost": "free",
+              "price_usd": null,
+              "link_rel": "unknown",
+              "requires_account": true,
+              "requires_backlink": false,
+              "requirements": "Mac apps only",
+              "status": "live",
+              "last_verified": "2026-12-21",
+              "notes": null,
+              "domain_rating": 96,
+              "monthly_visits": null
+            }
+          ],
+          "next_cursor": null
+        }
+      },
+      "ExportRequest": {
+        "type": "object",
+        "required": ["format"],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": ["csv", "json"],
+            "description": "Output file format."
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Optional filters to narrow the exported rows (same schema as POST /v1/datasets/{dataset}/query)."
+          }
+        },
+        "example": {
+          "format": "csv"
+        }
+      },
+      "ExportResponse": {
+        "type": "object",
+        "required": ["url", "expires_at"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "example": {
+          "url": "https://api.dataforstartups.io/v1/exports/9e5f1a20-7c4d-4c8b-9f12-1a2b3c4d5e6f",
+          "expires_at": "2026-12-23T02:00:00.000Z"
+        }
+      },
+      "AccountToken": {
+        "type": "object",
+        "required": ["id", "label", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "revoked_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "AccountResponse": {
+        "type": "object",
+        "required": ["account", "tokens"],
+        "properties": {
+          "account": {
+            "type": "object",
+            "required": ["id", "email", "plan", "status", "is_paid"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string",
+                "format": "email"
+              },
+              "plan": {
+                "type": "string",
+                "enum": ["free", "founder", "team", "lifetime"]
+              },
+              "status": {
+                "type": "string"
+              },
+              "is_paid": {
+                "type": "boolean"
+              }
+            }
+          },
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountToken"
+            }
+          }
+        }
+      },
+      "CreateTokenRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Human-readable name for this token.",
+            "example": "CI pipeline"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "description": "Optional expiration window in days. Omit for a non-expiring token.",
+            "example": 90
+          }
+        }
+      },
+      "CreateTokenResponse": {
+        "type": "object",
+        "required": ["id", "label", "token", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "Plaintext Bearer token. Returned only once at creation time."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "AuthProvidersResponse": {
+        "type": "object",
+        "required": ["email_otp", "google", "github"],
+        "properties": {
+          "email_otp": {
+            "type": "boolean"
+          },
+          "google": {
+            "type": "boolean"
+          },
+          "github": {
+            "type": "boolean"
+          }
+        },
+        "example": {
+          "email_otp": true,
+          "google": true,
+          "github": true
+        }
+      }
+    }
+  },
+  "paths": {
+    "/v1/datasets": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasets",
+        "summary": "List available datasets",
+        "description": "Returns the full catalog of available datasets (currently 7 datasets across the `directory`, `x_launch`, and `perk` schema families) with their field names and last update dates.",
+        "responses": {
+          "200": {
+            "description": "Dataset catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["datasets"],
+                  "properties": {
+                    "datasets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/datasets/{dataset}": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "describeDataset",
+        "summary": "Describe one dataset's schema",
+        "description": "Returns every field name, data type, allowed enum values, and description for a single dataset. Call this before building filter payloads so enum values match the dataset.",
+        "parameters": [
+          {
+            "name": "dataset",
+            "in": "path",
+            "required": true,
+            "description": "Dataset slug returned by GET /v1/datasets.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mac-app-directories",
+                "design-directories",
+                "mcp-directories",
+                "startup-directories",
+                "x-launches",
+                "startup-credits",
+                "oss-perks"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dataset schema description",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDescription"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dataset not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/datasets/{dataset}/query": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "queryDataset",
+        "summary": "Query rows from a dataset",
+        "description": "Filters, sorts, and pages rows from any dataset. Free plans can read up to 25 rows per dataset; paid plans have unlimited queries. Pass `next_cursor` as `cursor` to fetch the next page.",
+        "parameters": [
+          {
+            "name": "dataset",
+            "in": "path",
+            "required": true,
+            "description": "Dataset slug to query.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mac-app-directories",
+                "design-directories",
+                "mcp-directories",
+                "startup-directories",
+                "x-launches",
+                "startup-credits",
+                "oss-perks"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Matching rows and pagination cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter key, enum value, or sort field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Free plan 25-row limit reached. Response includes a Dodo Payments `checkout_url`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dataset not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/datasets/{dataset}/export": {
+      "post": {
+        "tags": ["Exports"],
+        "operationId": "exportDataset",
+        "summary": "Create a CSV or JSON export",
+        "description": "Generates a filtered or full CSV/JSON export stored in Cloudflare R2 and returns an opaque download link valid for 1 hour. Requires a paid plan and the `datasets:export` OAuth scope (or a full-access API token).",
+        "parameters": [
+          {
+            "name": "dataset",
+            "in": "path",
+            "required": true,
+            "description": "Dataset slug to export.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mac-app-directories",
+                "design-directories",
+                "mcp-directories",
+                "startup-directories",
+                "x-launches",
+                "startup-credits",
+                "oss-perks"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Expiring download link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid format or filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Paid plan required for exports. Response includes a Dodo Payments `checkout_url`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is missing the `datasets:export` scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dataset not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/exports/{exportId}": {
+      "get": {
+        "tags": ["Exports"],
+        "operationId": "downloadExport",
+        "summary": "Download a generated export",
+        "description": "Streams the CSV or JSON file previously created by `POST /v1/datasets/{dataset}/export`. Links expire 1 hour after creation and return `Cache-Control: private, no-store`.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "description": "Opaque export UUID returned by exportDataset.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Export file payload",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Export not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account": {
+      "get": {
+        "tags": ["Account & Tokens"],
+        "operationId": "getAccount",
+        "summary": "Get current account and tokens",
+        "description": "Returns the signed-in account's email, active plan (`free`, `founder`, `team`, `lifetime`), billing status, and metadata for issued API tokens. Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.",
+        "security": [
+          {
+            "sessionBearer": []
+          },
+          {
+            "sessionToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Account profile and API token list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/tokens": {
+      "post": {
+        "tags": ["Account & Tokens"],
+        "operationId": "createApiToken",
+        "summary": "Create an API Bearer token",
+        "description": "Mints a new full-access API Bearer token for the signed-in account. The plaintext token is returned only once — store it securely in an environment variable such as `DATAFORSTARTUPS_API_KEY` (or `DFS_TOKEN` for the CLI). Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.",
+        "security": [
+          {
+            "sessionBearer": []
+          },
+          {
+            "sessionToken": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/tokens/{tokenId}": {
+      "delete": {
+        "tags": ["Account & Tokens"],
+        "operationId": "revokeApiToken",
+        "summary": "Revoke an API token",
+        "description": "Immediately revokes an active API token owned by the signed-in account. Subsequent requests using that token return `401 unauthorized`. Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.",
+        "security": [
+          {
+            "sessionBearer": []
+          },
+          {
+            "sessionToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tokenId",
+            "in": "path",
+            "required": true,
+            "description": "Token ID returned by getAccount or createApiToken.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "id"],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/providers": {
+      "get": {
+        "tags": ["Authentication"],
+        "operationId": "getAuthProviders",
+        "summary": "List enabled sign-in providers",
+        "description": "Returns which authentication methods (`email_otp`, `google`, `github`) are currently enabled on this API instance.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Enabled authentication providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthProvidersResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

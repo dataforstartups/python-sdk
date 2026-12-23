@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify OpenAPI contract digest
+        run: python3 scripts/verify_contract.py
+
+      - name: Verify generated Python models are up to date
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run generate
+          git diff --exit-code src/dataforstartups/_generated
+
+      - name: Run unit tests
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+          uv run pytest
+
+      - name: Build wheel and verify install in clean venv
+        run: |
+          uv build
+          uv venv /tmp/clean-venv
+          uv pip install --python /tmp/clean-venv/bin/python dist/*.whl
+          /tmp/clean-venv/bin/python -c "from dataforstartups import DataForStartups, AsyncDataForStartups; print('wheel ok')"
