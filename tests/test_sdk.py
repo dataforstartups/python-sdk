@@ -262,3 +262,48 @@ async def test_async_client_pagination_and_retry_after() -> None:
 
     assert providers == ["AWS", "Cloudflare"]
     assert delays == [1.0]
+
+
+def test_fails_fast_when_retry_after_exceeds_cap_and_pages_across_empty_page() -> None:
+    rl_calls = 0
+
+    def rl_handler(_: httpx.Request) -> httpx.Response:
+        nonlocal rl_calls
+        rl_calls += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "30"},
+            json={"error": "api_error", "message": "Rate limited"},
+        )
+
+    def no_sleep(_: float) -> None:
+        raise AssertionError("should not sleep when Retry-After exceeds max_retry_delay")
+
+    with DataForStartups(
+        token="dfs_token",
+        base_url="https://api.example.test",
+        max_retries=2,
+        max_retry_delay=5.0,
+        transport=httpx.MockTransport(rl_handler),
+        sleep=no_sleep,
+    ) as client:
+        with pytest.raises(RateLimitError) as exc:
+            client.list_datasets()
+        assert exc.value.retry_after_seconds == 30
+    assert rl_calls == 1
+
+    def page_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body.get("cursor") is None:
+            return httpx.Response(200, json={"rows": [], "next_cursor": "after_empty"})
+        return httpx.Response(
+            200, json={"rows": [{"name": "After Empty"}], "next_cursor": None}
+        )
+
+    with DataForStartups(
+        token="dfs_token",
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(page_handler),
+    ) as client:
+        rows = [row["name"] for row in client.iter_query("startup-directories")]
+    assert rows == ["After Empty"]

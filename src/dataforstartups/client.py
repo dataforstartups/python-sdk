@@ -73,10 +73,12 @@ def _compute_retry_delay(
     response: httpx.Response,
     attempt: int,
     max_retry_delay: float,
-) -> float:
+) -> float | None:
     retry_after = parse_retry_after_seconds(response.headers.get("retry-after"))
     if retry_after is not None:
-        return min(float(retry_after), max_retry_delay)
+        if float(retry_after) > max_retry_delay:
+            return None
+        return float(retry_after)
     return min(0.5 * (2**attempt), max_retry_delay)
 
 
@@ -157,9 +159,10 @@ class DataForStartups:
                 and attempt < self._max_retries
             ):
                 delay = _compute_retry_delay(response, attempt, self._max_retry_delay)
-                self._sleep(delay)
-                attempt += 1
-                continue
+                if delay is not None:
+                    self._sleep(delay)
+                    attempt += 1
+                    continue
             _raise_for_response(response)
             return response
 
@@ -231,7 +234,7 @@ class DataForStartups:
             )
             for row in page.rows:
                 yield row
-            if not page.next_cursor or not page.rows:
+            if not page.next_cursor or page.next_cursor == cursor:
                 break
             cursor = page.next_cursor
 
@@ -311,9 +314,10 @@ class AsyncDataForStartups:
                 and attempt < self._max_retries
             ):
                 delay = _compute_retry_delay(response, attempt, self._max_retry_delay)
-                await self._sleep(delay)
-                attempt += 1
-                continue
+                if delay is not None:
+                    await self._sleep(delay)
+                    attempt += 1
+                    continue
             _raise_for_response(response)
             return response
 
@@ -385,7 +389,7 @@ class AsyncDataForStartups:
             )
             for row in page.rows:
                 yield row
-            if not page.next_cursor or not page.rows:
+            if not page.next_cursor or page.next_cursor == cursor:
                 break
             cursor = page.next_cursor
 
