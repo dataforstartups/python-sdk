@@ -8,21 +8,30 @@ from pydantic import AnyUrl, BaseModel, EmailStr, Field, RootModel
 
 
 class ErrorResponseError(str, Enum):
+    """What went wrong. New ones can be added."""
+
     UNAUTHORIZED = "unauthorized"
     INSUFFICIENT_SCOPE = "insufficient_scope"
     PAYMENT_REQUIRED = "payment_required"
+    ROW_LIMIT_REACHED = "row_limit_reached"
+    RATE_LIMITED = "rate_limited"
     NOT_FOUND = "not_found"
     INVALID_FILTER = "invalid_filter"
     INVALID_REQUEST = "invalid_request"
+    TOO_MANY_TOKENS = "too_many_tokens"
+    PLAN_RUNNING = "plan_running"
 
 
 class ErrorResponse(BaseModel):
-    error: ErrorResponseError
-    message: str
-    checkout_url: Optional[AnyUrl] = None
+    error: ErrorResponseError = Field(..., description="What went wrong. New ones can be added.")
+    message: str = Field(..., description="The same in a sentence.")
+    checkout_url: Optional[AnyUrl] = Field(default=None, description="Where to upgrade, if that helps.")
+    resets_at: Optional[datetime] = Field(default=None, description="When you get new rows, if you used those of this month.")
 
 
 class DatasetSummaryId(str, Enum):
+    """The name you use in the address."""
+
     MAC_APP_DIRECTORIES = "mac-app-directories"
     DESIGN_DIRECTORIES = "design-directories"
     MCP_DIRECTORIES = "mcp-directories"
@@ -30,31 +39,51 @@ class DatasetSummaryId(str, Enum):
     X_LAUNCHES = "x-launches"
     STARTUP_CREDITS = "startup-credits"
     OSS_PERKS = "oss-perks"
+    AMBASSADOR_PROGRAMS = "ambassador-programs"
+    FOUNDER_POSTS = "founder-posts"
+    UGC_POSTS = "ugc-posts"
+    ANGEL_INVESTORS = "angel-investors"
 
 
 class DatasetSummarySchemaFamily(str, Enum):
+    """Datasets of one family have the same fields."""
+
     DIRECTORY = "directory"
     X_LAUNCH = "x_launch"
     PERK = "perk"
+    AMBASSADOR = "ambassador"
+    POST = "post"
+    UGC = "ugc"
+    ANGEL = "angel"
+
+
+class DatasetSummaryAccess(str, Enum):
+    """Every plan reads `free` datasets, within its rows of the month. `paid` datasets give the Free plan 25 rows."""
+
+    FREE = "free"
+    PAID = "paid"
 
 
 class DatasetSummary(BaseModel):
-    id: DatasetSummaryId
-    title: str
-    description: str
-    schema_family: DatasetSummarySchemaFamily
-    fields: list[str]
-    updated_at: date
+    id: DatasetSummaryId = Field(..., description="The name you use in the address.")
+    title: str = Field(..., description="The name people read.")
+    description: str = Field(..., description="What is in it.")
+    schema_family: DatasetSummarySchemaFamily = Field(..., description="Datasets of one family have the same fields.")
+    access: DatasetSummaryAccess = Field(..., description="Every plan reads `free` datasets, within its rows of the month. `paid` datasets give the Free plan 25 rows.")
+    fields: list[str] = Field(..., description="The fields of a row.")
+    updated_at: date = Field(..., description="The day it last changed.")
 
 
 class FieldDescriptor(BaseModel):
-    name: str
-    type: str
-    values: Optional[list[str]] = None
-    description: str
+    name: str = Field(..., description="The name of the field.")
+    type: str = Field(..., description="What kind of value it has.")
+    values: Optional[list[str]] = Field(default=None, description="The only things it can be, if there is such a list.")
+    description: str = Field(..., description="What it means.")
 
 
 class DatasetDescriptionDataset(str, Enum):
+    """The name you use in the address."""
+
     MAC_APP_DIRECTORIES = "mac-app-directories"
     DESIGN_DIRECTORIES = "design-directories"
     MCP_DIRECTORIES = "mcp-directories"
@@ -62,62 +91,84 @@ class DatasetDescriptionDataset(str, Enum):
     X_LAUNCHES = "x-launches"
     STARTUP_CREDITS = "startup-credits"
     OSS_PERKS = "oss-perks"
+    AMBASSADOR_PROGRAMS = "ambassador-programs"
+    FOUNDER_POSTS = "founder-posts"
+    UGC_POSTS = "ugc-posts"
+    ANGEL_INVESTORS = "angel-investors"
 
 
 class DatasetDescriptionSchemaFamily(str, Enum):
+    """Datasets of one family have the same fields."""
+
     DIRECTORY = "directory"
     X_LAUNCH = "x_launch"
     PERK = "perk"
+    AMBASSADOR = "ambassador"
+    POST = "post"
+    UGC = "ugc"
+    ANGEL = "angel"
+
+
+class DatasetDescriptionAccess(str, Enum):
+    """Every plan reads `free` datasets, within its rows of the month. `paid` datasets give the Free plan 25 rows."""
+
+    FREE = "free"
+    PAID = "paid"
 
 
 class DatasetDescription(BaseModel):
-    dataset: DatasetDescriptionDataset
-    title: str
-    description: str
-    schema_family: DatasetDescriptionSchemaFamily
-    updated_at: date
+    dataset: DatasetDescriptionDataset = Field(..., description="The name you use in the address.")
+    title: str = Field(..., description="The name people read.")
+    description: str = Field(..., description="What is in it.")
+    schema_family: DatasetDescriptionSchemaFamily = Field(..., description="Datasets of one family have the same fields.")
+    access: DatasetDescriptionAccess = Field(..., description="Every plan reads `free` datasets, within its rows of the month. `paid` datasets give the Free plan 25 rows.")
+    updated_at: date = Field(..., description="The day it last changed.")
     fields: list[FieldDescriptor]
 
 
 class QueryRequest(BaseModel):
-    filters: Optional[dict[str, Any]] = Field(default=None, description="Key-value filters valid for the dataset's schema family. Call GET /v1/datasets/{dataset} first to inspect allowed fields and enum values.")
-    sort: Optional[str] = Field(default=None, description="Sort field supported by the dataset (e.g. `name` or `last_verified` for directories; `value_usd`, `provider`, or `last_verified` for perks; `likes`, `views`, or `posted_on` for x-launches).")
-    limit: Optional[Annotated[int, Field(ge=1, le=100)]] = Field(default=25, description="Number of rows to return per page (1–100). Free plans are capped at 25 total rows per dataset.")
-    cursor: Optional[str] = Field(default=None, description="Opaque pagination cursor returned as `next_cursor` by the previous response.")
+    filters: Optional[dict[str, Any]] = Field(default=None, description="Which rows. Each dataset has its own filters, and all you send have to match.")
+    sort: Optional[str] = Field(default=None, description="What comes first. Each dataset has its own.")
+    limit: Optional[Annotated[int, Field(ge=1, le=100)]] = Field(default=25, description="How many rows, from 1 to 100. On the Free plan up to 25 for `founder-posts` and `ugc-posts`.")
+    cursor: Optional[str] = Field(default=None, description="The `next_cursor` of the answer before, for the next page.")
 
 
 class QueryResponse(BaseModel):
-    rows: list[dict[str, Any]]
-    next_cursor: Optional[str] = None
+    rows: list[dict[str, Any]] = Field(..., description="The rows, with the fields of the dataset.")
+    next_cursor: Optional[str] = Field(default=None, description="Send it as `cursor` to go on. Null on the last page.")
+    preview_limited: Optional[bool] = Field(default=None, description="`true` when the Free plan sees only 25 rows of this dataset.")
 
 
 class ExportRequestFormat(str, Enum):
-    """Output file format."""
+    """The kind of file."""
 
     CSV = "csv"
     JSON = "json"
 
 
 class ExportRequest(BaseModel):
-    format: ExportRequestFormat = Field(..., description="Output file format.")
-    filters: Optional[dict[str, Any]] = Field(default=None, description="Optional filters to narrow the exported rows (same schema as POST /v1/datasets/{dataset}/query).")
+    format: ExportRequestFormat = Field(..., description="The kind of file.")
+    filters: Optional[dict[str, Any]] = Field(default=None, description="The same as for a query. Without them you get every row, and all of them count.")
 
 
 class ExportResponse(BaseModel):
-    url: AnyUrl
-    expires_at: datetime
+    url: AnyUrl = Field(..., description="Where to get the file.")
+    expires_at: datetime = Field(..., description="When the link stops working.")
 
 
 class AccountToken(BaseModel):
-    id: str
-    label: str
-    created_at: datetime
-    last_used_at: Optional[datetime] = None
-    expires_at: Optional[datetime] = None
-    revoked_at: Optional[datetime] = None
+    id: str = Field(..., description="What you rename or revoke it with.")
+    label: str = Field(..., description="Its name.")
+    created_at: datetime = Field(..., description="When it was made.")
+    last_used_at: Optional[datetime] = Field(default=None, description="When it was last used. Null when it never was.")
+    expires_at: Optional[datetime] = Field(default=None, description="When it stops working. Null when it never does.")
+    revoked_at: Optional[datetime] = Field(default=None, description="When it was revoked. Null while it works.")
+    agent: Optional[str] = Field(default=None, description="Name of the agent that signed in with this token. Null for a key you made.")
 
 
 class AccountResponseAccountPlan(str, Enum):
+    """The plan you are on."""
+
     FREE = "free"
     FOUNDER = "founder"
     TEAM = "team"
@@ -125,11 +176,18 @@ class AccountResponseAccountPlan(str, Enum):
 
 
 class AccountResponseAccount(BaseModel):
-    id: str
-    email: EmailStr
-    plan: AccountResponseAccountPlan
-    status: str
-    is_paid: bool
+    id: str = Field(..., description="Stays the same for good.")
+    email: EmailStr = Field(..., description="The email you log in with.")
+    name: Optional[str] = Field(default=None, description="The name from Google or GitHub, if there is one.")
+    image: Optional[str] = Field(default=None, description="Address of the photo from Google or GitHub, if there is one.")
+    plan: AccountResponseAccountPlan = Field(..., description="The plan you are on.")
+    status: str = Field(..., description="How the payment of the plan stands, such as `active`.")
+    is_paid: bool = Field(..., description="Whether you have a paid plan.")
+    rows_used: Optional[int] = Field(default=None, description="Rows you got this month.")
+    row_limit: Optional[int] = Field(default=None, description="Rows your plan has each month.")
+    rows_reset_at: Optional[datetime] = Field(default=None, description="When the next month starts.")
+    onboarded: bool = Field(..., description="Whether the account has answered or skipped the dashboard's welcome questions.")
+    created_at: Optional[datetime] = Field(default=None, description="When you signed up.")
 
 
 class AccountResponse(BaseModel):
@@ -138,22 +196,22 @@ class AccountResponse(BaseModel):
 
 
 class CreateTokenRequest(BaseModel):
-    label: Optional[str] = Field(default=None, description="Human-readable name for this token.")
-    expires_in_days: Optional[Annotated[int, Field(ge=1, le=365)]] = Field(default=None, description="Optional expiration window in days. Omit for a non-expiring token.")
+    label: Optional[str] = Field(default=None, description="A name, so you know it again.")
+    expires_in_days: Optional[Annotated[int, Field(ge=1, le=365)]] = Field(default=None, description="After how many days it stops working, up to 365. Without it, never.")
 
 
 class CreateTokenResponse(BaseModel):
-    id: str
-    label: str
-    token: str = Field(..., description="Plaintext Bearer token. Returned only once at creation time.")
-    created_at: datetime
-    expires_at: Optional[datetime] = None
+    id: str = Field(..., description="What you rename or revoke it with.")
+    label: str = Field(..., description="Its name.")
+    token: str = Field(..., description="The key itself. You never see it again.")
+    created_at: datetime = Field(..., description="When it was made.")
+    expires_at: Optional[datetime] = Field(default=None, description="When it stops working. Null when it never does.")
 
 
 class AuthProvidersResponse(BaseModel):
-    email_otp: bool
-    google: bool
-    github: bool
+    email_otp: bool = Field(..., description="A code by email.")
+    google: bool = Field(..., description="Google.")
+    github: bool = Field(..., description="GitHub.")
 
 
 class ListDatasetsResponse(BaseModel):
@@ -163,7 +221,7 @@ class ListDatasetsResponse(BaseModel):
 
 
 class DescribeDatasetDataset(str, Enum):
-    """Dataset slug returned by GET /v1/datasets."""
+    """The name of the dataset."""
 
     MAC_APP_DIRECTORIES = "mac-app-directories"
     DESIGN_DIRECTORIES = "design-directories"
@@ -172,10 +230,14 @@ class DescribeDatasetDataset(str, Enum):
     X_LAUNCHES = "x-launches"
     STARTUP_CREDITS = "startup-credits"
     OSS_PERKS = "oss-perks"
+    AMBASSADOR_PROGRAMS = "ambassador-programs"
+    FOUNDER_POSTS = "founder-posts"
+    UGC_POSTS = "ugc-posts"
+    ANGEL_INVESTORS = "angel-investors"
 
 
 class DescribeDatasetPath(BaseModel):
-    dataset: DescribeDatasetDataset = Field(..., description="Dataset slug returned by GET /v1/datasets.")
+    dataset: DescribeDatasetDataset = Field(..., description="The name of the dataset.")
 
 
 class DescribeDatasetResponse(RootModel[DatasetDescription]):
@@ -189,7 +251,7 @@ class QueryDatasetBody(RootModel[QueryRequest]):
 
 
 class QueryDatasetDataset(str, Enum):
-    """Dataset slug to query."""
+    """The name of the dataset."""
 
     MAC_APP_DIRECTORIES = "mac-app-directories"
     DESIGN_DIRECTORIES = "design-directories"
@@ -198,10 +260,14 @@ class QueryDatasetDataset(str, Enum):
     X_LAUNCHES = "x-launches"
     STARTUP_CREDITS = "startup-credits"
     OSS_PERKS = "oss-perks"
+    AMBASSADOR_PROGRAMS = "ambassador-programs"
+    FOUNDER_POSTS = "founder-posts"
+    UGC_POSTS = "ugc-posts"
+    ANGEL_INVESTORS = "angel-investors"
 
 
 class QueryDatasetPath(BaseModel):
-    dataset: QueryDatasetDataset = Field(..., description="Dataset slug to query.")
+    dataset: QueryDatasetDataset = Field(..., description="The name of the dataset.")
 
 
 class QueryDatasetResponse(RootModel[QueryResponse]):
@@ -215,7 +281,7 @@ class ExportDatasetBody(RootModel[ExportRequest]):
 
 
 class ExportDatasetDataset(str, Enum):
-    """Dataset slug to export."""
+    """The name of the dataset."""
 
     MAC_APP_DIRECTORIES = "mac-app-directories"
     DESIGN_DIRECTORIES = "design-directories"
@@ -224,10 +290,14 @@ class ExportDatasetDataset(str, Enum):
     X_LAUNCHES = "x-launches"
     STARTUP_CREDITS = "startup-credits"
     OSS_PERKS = "oss-perks"
+    AMBASSADOR_PROGRAMS = "ambassador-programs"
+    FOUNDER_POSTS = "founder-posts"
+    UGC_POSTS = "ugc-posts"
+    ANGEL_INVESTORS = "angel-investors"
 
 
 class ExportDatasetPath(BaseModel):
-    dataset: ExportDatasetDataset = Field(..., description="Dataset slug to export.")
+    dataset: ExportDatasetDataset = Field(..., description="The name of the dataset.")
 
 
 class ExportDatasetResponse(RootModel[ExportResponse]):
@@ -237,13 +307,23 @@ class ExportDatasetResponse(RootModel[ExportResponse]):
 
 
 class DownloadExportPath(BaseModel):
-    export_id: str = Field(..., alias="exportId", description="Opaque export UUID returned by exportDataset.")
+    export_id: str = Field(..., alias="exportId", description="The last part of the `url` you got from the export.")
 
 
 class DownloadExportResponse(BaseModel):
     """Export file payload"""
 
     pass
+
+
+class DeleteAccountBody(BaseModel):
+    email: str = Field(..., description="The email of the account, to confirm it.")
+
+
+class DeleteAccountResponse(BaseModel):
+    """Account deleted"""
+
+    ok: bool = Field(..., description="`true` when it worked.")
 
 
 class GetAccountResponse(RootModel[AccountResponse]):
@@ -263,14 +343,30 @@ class CreateApiTokenResponse(RootModel[CreateTokenResponse]):
 
 
 class RevokeApiTokenPath(BaseModel):
-    token_id: str = Field(..., alias="tokenId", description="Token ID returned by getAccount or createApiToken.")
+    token_id: str = Field(..., alias="tokenId", description="The `id` of the key, from your account.")
 
 
 class RevokeApiTokenResponse(BaseModel):
     """Token revoked"""
 
-    ok: bool
-    id: str
+    ok: bool = Field(..., description="`true` when it worked.")
+    id: str = Field(..., description="The key.")
+
+
+class RenameApiTokenBody(BaseModel):
+    label: str = Field(..., description="The new name. Anything past 80 characters is cut off.")
+
+
+class RenameApiTokenPath(BaseModel):
+    token_id: str = Field(..., alias="tokenId", description="The `id` of the key, from your account.")
+
+
+class RenameApiTokenResponse(BaseModel):
+    """Token renamed"""
+
+    ok: bool = Field(..., description="`true` when it worked.")
+    id: str = Field(..., description="The key.")
+    label: str = Field(..., description="Its new name.")
 
 
 class GetAuthProvidersResponse(RootModel[AuthProvidersResponse]):

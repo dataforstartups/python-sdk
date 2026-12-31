@@ -1,10 +1,8 @@
 from ._generated.pydantic_gen import (
     AuthProvidersResponse,
-    DatasetDescription,
-    DatasetSummary,
+    DatasetSummaryAccess,
     DatasetSummaryId,
     DatasetSummarySchemaFamily,
-    ErrorResponse,
     ExportRequest,
     ExportRequestFormat,
     ExportResponse,
@@ -21,6 +19,7 @@ from .errors import (
     PaymentRequiredError,
     RateLimitError,
 )
+from .models import DatasetDescription, DatasetSummary, ErrorResponse
 
 __all__ = [
     "AsyncDataForStartups",
@@ -30,6 +29,7 @@ __all__ = [
     "DataForStartupsError",
     "DatasetDescription",
     "DatasetSummary",
+    "DatasetSummaryAccess",
     "DatasetSummaryId",
     "DatasetSummarySchemaFamily",
     "DirectoryDatasetId",
