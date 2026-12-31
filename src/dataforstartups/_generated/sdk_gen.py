@@ -5,73 +5,89 @@ from .client import Client
 
 class Sdk(Client):
     def list_datasets(self):
-        """List available datasets
+        """List datasets
 
-        Returns the full catalog of available datasets (currently 7 datasets across the `directory`, `x_launch`, and `perk` schema families) with their field names and last update dates.
+        Every dataset, with the names of its fields and the day it last changed.
         """
 
         return self.client.get("/v1/datasets")
 
     def describe_dataset(self):
-        """Describe one dataset's schema
+        """Describe a dataset
 
-        Returns every field name, data type, allowed enum values, and description for a single dataset. Call this before building filter payloads so enum values match the dataset.
+        What each field of a dataset means and what it can be. Read it before you filter.
         """
 
         return self.client.get("/v1/datasets/{dataset}")
 
     def query_dataset(self):
-        """Query rows from a dataset
+        """Query a dataset
 
-        Filters, sorts, and pages rows from any dataset. Free plans can read up to 25 rows per dataset; paid plans have unlimited queries. Pass `next_cursor` as `cursor` to fetch the next page.
+        Rows of a dataset, filtered and sorted, up to 100 at a time. Every row counts towards the month of your plan.
         """
 
         return self.client.post("/v1/datasets/{dataset}/query")
 
     def export_dataset(self):
-        """Create a CSV or JSON export
+        """Export a dataset
 
-        Generates a filtered or full CSV/JSON export stored in Cloudflare R2 and returns an opaque download link valid for 1 hour. Requires a paid plan and the `datasets:export` OAuth scope (or a full-access API token).
+        A dataset as a CSV or JSON file. You get a link that works for 15 minutes and 3 downloads. Its rows count when it is made.
         """
 
         return self.client.post("/v1/datasets/{dataset}/export")
 
     def download_export(self):
-        """Download a generated export
+        """Download an export
 
-        Streams the CSV or JSON file previously created by `POST /v1/datasets/{dataset}/export`. Links expire 1 hour after creation and return `Cache-Control: private, no-store`.
+        The file behind the link of an export. The link works for 15 minutes and 3 downloads and needs no key.
         """
 
         return self.client.get("/v1/exports/{exportId}")
 
-    def get_account(self):
-        """Get current account and tokens
+    def delete_account(self):
+        """Delete your account
 
-        Returns the signed-in account's email, active plan (`free`, `founder`, `team`, `lifetime`), billing status, and metadata for issued API tokens. Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.
+        Deletes your account with its keys, history and logins. This cannot be undone. A plan that renews has to end first.
+        """
+
+        return self.client.delete("/v1/account")
+
+    def get_account(self):
+        """Get your account
+
+        Your email, your plan and your API keys, without the keys themselves.
         """
 
         return self.client.get("/v1/account")
 
     def create_api_token(self):
-        """Create an API Bearer token
+        """Create an API key
 
-        Mints a new full-access API Bearer token for the signed-in account. The plaintext token is returned only once — store it securely in an environment variable such as `DATAFORSTARTUPS_API_KEY` (or `DFS_TOKEN` for the CLI). Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.
+        Makes a new key. You see it only in this answer, so save it right away.
         """
 
         return self.client.post("/v1/account/tokens")
 
     def revoke_api_token(self):
-        """Revoke an API token
+        """Revoke an API key
 
-        Immediately revokes an active API token owned by the signed-in account. Subsequent requests using that token return `401 unauthorized`. Requires a dashboard login session (`Authorization: Bearer <session-token>`, `X-Session-Token`, or Better Auth session cookie), not a dataset API token.
+        The key stops working at once.
         """
 
         return self.client.delete("/v1/account/tokens/{tokenId}")
 
-    def get_auth_providers(self):
-        """List enabled sign-in providers
+    def rename_api_token(self):
+        """Rename an API key
 
-        Returns which authentication methods (`email_otp`, `google`, `github`) are currently enabled on this API instance.
+        Gives a key another name. The key itself stays the same.
+        """
+
+        return self.client.patch("/v1/account/tokens/{tokenId}")
+
+    def get_auth_providers(self):
+        """List sign-in methods
+
+        Which ways to log in are switched on.
         """
 
         return self.client.get("/v1/auth/providers")

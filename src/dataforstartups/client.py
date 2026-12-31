@@ -10,8 +10,6 @@ import httpx
 
 from ._generated.pydantic_gen import (
     AuthProvidersResponse,
-    DatasetDescription,
-    DatasetSummary,
     ExportRequest,
     ExportRequestFormat,
     ExportResponse,
@@ -19,10 +17,12 @@ from ._generated.pydantic_gen import (
     QueryResponse,
 )
 from .errors import create_api_error, parse_retry_after_seconds
+from .models import DatasetDescription, DatasetSummary
 
 DEFAULT_BASE_URL = "https://api.dataforstartups.io"
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_RETRIES = 2
+# The API asks for 60 seconds on HTTP 429, so by default that error is raised at once.
 DEFAULT_MAX_RETRY_DELAY = 10.0
 RETRYABLE_READ_STATUSES = frozenset({429, 502, 503, 504})
 
@@ -223,6 +223,14 @@ class DataForStartups:
         sort: str | None = None,
         limit: int | None = None,
     ) -> Iterator[dict[str, Any]]:
+        """Yield every matching row, one page at a time.
+
+        Rows count towards the month of your plan, so each page is only asked for
+        when you get to it. When a later page fails, for example with
+        `row_limit_reached`, the error is raised after you got every row before it.
+        Append rows in a loop to keep them: `list(...)` and comprehensions drop
+        them when they raise.
+        """
         cursor: str | None = None
         while True:
             page = self.query_dataset(
@@ -245,7 +253,11 @@ class DataForStartups:
         format: Literal["csv", "json"] | ExportRequestFormat = "csv",
         filters: dict[str, Any] | None = None,
     ) -> ExportResponse:
-        """Create a CSV or JSON export in Cloudflare R2 (paid plans). Intentionally NOT retried."""
+        """Create a CSV or JSON file (paid plans).
+
+        The link works for 15 minutes and 3 downloads. Its rows count when the file
+        is made, so this is never retried.
+        """
         payload = _build_export_payload(format=format, filters=filters)
         response = self._client.post(
             f"/v1/datasets/{quote(dataset, safe='')}/export",
@@ -378,6 +390,14 @@ class AsyncDataForStartups:
         sort: str | None = None,
         limit: int | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """Yield every matching row, one page at a time.
+
+        Rows count towards the month of your plan, so each page is only asked for
+        when you get to it. When a later page fails, for example with
+        `row_limit_reached`, the error is raised after you got every row before it.
+        Append rows in a loop to keep them: `list(...)` and comprehensions drop
+        them when they raise.
+        """
         cursor: str | None = None
         while True:
             page = await self.query_dataset(
@@ -400,7 +420,11 @@ class AsyncDataForStartups:
         format: Literal["csv", "json"] | ExportRequestFormat = "csv",
         filters: dict[str, Any] | None = None,
     ) -> ExportResponse:
-        """Create a CSV or JSON export in Cloudflare R2 (paid plans). Intentionally NOT retried."""
+        """Create a CSV or JSON file (paid plans).
+
+        The link works for 15 minutes and 3 downloads. Its rows count when the file
+        is made, so this is never retried.
+        """
         payload = _build_export_payload(format=format, filters=filters)
         response = await self._client.post(
             f"/v1/datasets/{quote(dataset, safe='')}/export",

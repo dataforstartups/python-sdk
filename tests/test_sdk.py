@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
+from typing import Any
+
 import httpx
 import pytest
 
@@ -8,6 +11,7 @@ from dataforstartups import (
     AsyncDataForStartups,
     AuthenticationError,
     DataForStartups,
+    DataForStartupsError,
     DatasetSummaryId,
     InvalidRequestError,
     NotFoundError,
@@ -31,6 +35,7 @@ def test_sync_list_and_describe_decode_pydantic_and_send_auth() -> None:
                             "title": "Startup Directories",
                             "description": "Launch directories",
                             "schema_family": "directory",
+                            "access": "free",
                             "fields": ["name", "submit_url"],
                             "updated_at": "2026-12-22",
                         }
@@ -45,6 +50,7 @@ def test_sync_list_and_describe_decode_pydantic_and_send_auth() -> None:
                     "title": "Startup Directories",
                     "description": "Launch directories",
                     "schema_family": "directory",
+                    "access": "free",
                     "updated_at": "2026-12-22",
                     "fields": [
                         {
@@ -68,7 +74,7 @@ def test_sync_list_and_describe_decode_pydantic_and_send_auth() -> None:
         assert datasets[0].id == DatasetSummaryId.STARTUP_DIRECTORIES
 
         schema = client.describe_dataset("startup-directories")
-        assert schema.dataset.value == "startup-directories"
+        assert schema.dataset == "startup-directories"
         assert len(schema.fields) == 1
 
     assert seen_auth == [
@@ -168,6 +174,8 @@ def test_errors_never_leak_token_and_distinguish_auth_plan_validation() -> None:
         with pytest.raises(PaymentRequiredError) as pay_exc:
             client.export_dataset("startup-directories", format="csv")
         assert pay_exc.value.status == 402
+        assert pay_exc.value.code == "payment_required"
+        assert pay_exc.value.resets_at is None
         assert pay_exc.value.checkout_url == "https://app.dataforstartups.io/billing"
 
         with pytest.raises(NotFoundError):
@@ -190,14 +198,14 @@ def test_sync_retries_safe_reads_with_retry_after_and_never_retries_exports() ->
             return httpx.Response(
                 429,
                 headers={"Retry-After": "4"},
-                json={"error": "api_error", "message": "Rate limited"},
+                json={"error": "rate_limited", "message": "Rate limited"},
             )
         read_calls += 1
         if read_calls == 1:
             return httpx.Response(
                 429,
                 headers={"Retry-After": "2"},
-                json={"error": "api_error", "message": "Too many requests"},
+                json={"error": "rate_limited", "message": "Too many requests"},
             )
         return httpx.Response(200, json={"rows": [{"name": "OK"}], "next_cursor": None})
 
@@ -236,7 +244,7 @@ async def test_async_client_pagination_and_retry_after() -> None:
             return httpx.Response(
                 429,
                 headers={"Retry-After": "1"},
-                json={"error": "api_error", "message": "Slow down"},
+                json={"error": "rate_limited", "message": "Slow down"},
             )
         if body.get("cursor") is None:
             return httpx.Response(
@@ -273,7 +281,7 @@ def test_fails_fast_when_retry_after_exceeds_cap_and_pages_across_empty_page() -
         return httpx.Response(
             429,
             headers={"Retry-After": "30"},
-            json={"error": "api_error", "message": "Rate limited"},
+            json={"error": "rate_limited", "message": "Rate limited"},
         )
 
     def no_sleep(_: float) -> None:
@@ -307,3 +315,108 @@ def test_fails_fast_when_retry_after_exceeds_cap_and_pages_across_empty_page() -
     ) as client:
         rows = [row["name"] for row in client.iter_query("startup-directories")]
     assert rows == ["After Empty"]
+
+
+def test_keeps_values_it_does_not_know() -> None:
+    future = {
+        "title": "Future",
+        "description": "Added after this version",
+        "schema_family": "future",
+        "access": "invite",
+        "updated_at": "2027-01-01",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/datasets":
+            summary = {**future, "id": "future-dataset", "fields": ["id"]}
+            return httpx.Response(200, json={"datasets": [summary]})
+        if path == "/v1/datasets/future-dataset":
+            field = {"name": "id", "type": "future_type", "description": "Id"}
+            return httpx.Response(
+                200, json={**future, "dataset": "future-dataset", "fields": [field]}
+            )
+        return httpx.Response(
+            int(path.split("/")[3]), json={"error": "future_code", "message": "New."}
+        )
+
+    with DataForStartups(
+        token="dfs_token",
+        base_url="https://api.example.test",
+        max_retries=0,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        [summary] = client.list_datasets()
+        assert (summary.id, summary.schema_family, summary.access) == (
+            "future-dataset",
+            "future",
+            "invite",
+        )
+        assert json.loads(summary.model_dump_json())["id"] == "future-dataset"
+
+        description = client.describe_dataset("future-dataset")
+        assert (
+            description.dataset,
+            description.schema_family,
+            description.access,
+        ) == ("future-dataset", "future", "invite")
+
+        for status in (400, 401, 402, 403, 404, 409, 429):
+            with pytest.raises(DataForStartupsError) as exc:
+                client.describe_dataset(str(status))
+            assert (exc.value.status, exc.value.code, exc.value.message) == (
+                status,
+                "future_code",
+                "New.",
+            )
+
+
+def _runs_out_of_rows(request: httpx.Request) -> httpx.Response:
+    if json.loads(request.content).get("cursor") is None:
+        return httpx.Response(
+            200, json={"rows": [{"id": "a"}, {"id": "b"}], "next_cursor": "p2"}
+        )
+    return httpx.Response(
+        402,
+        json={
+            "error": "row_limit_reached",
+            "message": "You used the 3,000 rows of this month.",
+            "checkout_url": "https://app.dataforstartups.io/billing",
+            "resets_at": "2027-01-01T00:00:00.000Z",
+        },
+    )
+
+
+def _assert_row_limit(err: PaymentRequiredError) -> None:
+    assert err.code == "row_limit_reached"
+    assert err.message == "You used the 3,000 rows of this month."
+    assert err.checkout_url == "https://app.dataforstartups.io/billing"
+    assert err.resets_at == datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+
+def test_iter_query_gives_every_row_before_row_limit_error() -> None:
+    rows: list[dict[str, Any]] = []
+    with DataForStartups(
+        token="dfs_token",
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(_runs_out_of_rows),
+    ) as client:
+        with pytest.raises(PaymentRequiredError) as exc:
+            for row in client.iter_query("future-dataset"):
+                rows.append(row)
+    assert rows == [{"id": "a"}, {"id": "b"}]
+    _assert_row_limit(exc.value)
+
+
+async def test_aiter_query_gives_every_row_before_row_limit_error() -> None:
+    rows: list[dict[str, Any]] = []
+    async with AsyncDataForStartups(
+        token="dfs_token",
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(_runs_out_of_rows),
+    ) as client:
+        with pytest.raises(PaymentRequiredError) as exc:
+            async for row in client.aiter_query("future-dataset"):
+                rows.append(row)
+    assert rows == [{"id": "a"}, {"id": "b"}]
+    _assert_row_limit(exc.value)
